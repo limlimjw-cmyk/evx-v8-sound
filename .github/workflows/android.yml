@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Setup JDK 17
@@ -28,7 +28,7 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install Android SDK 34
+      - name: Install Android SDK
         run: |
           sdkmanager "platforms;android-34" "build-tools;34.0.0"
 
@@ -37,27 +37,50 @@ jobs:
         with:
           gradle-version: '8.2'
 
-      - name: Extract project ZIP
+      - name: Find and extract ZIP
+        shell: bash
         run: |
-          mkdir -p source
+          set -euo pipefail
+
           ZIP=$(find . -maxdepth 1 -type f -iname '*.zip' | head -n 1)
+
           if [ -z "$ZIP" ]; then
-            echo "Project ZIP not found"
+            echo "::error::ZIP file not found in repository root"
             exit 1
           fi
-          unzip -q "$ZIP" -d source
-          SETTINGS=$(find source -type f -name settings.gradle | head -n 1)
+
+          echo "ZIP found: $ZIP"
+          mkdir -p source
+          unzip -o "$ZIP" -d source
+
+          SETTINGS=$(find source -type f -name settings.gradle -print -quit)
+
           if [ -z "$SETTINGS" ]; then
-            echo "settings.gradle not found"
+            echo "::error::settings.gradle not found"
+            find source -maxdepth 4 -type f
             exit 1
           fi
-          echo "PROJECT_DIR=$(dirname "$SETTINGS")" >> "$GITHUB_ENV"
+
+          PROJECT_DIR=$(dirname "$SETTINGS")
+
+          if [ ! -f "$PROJECT_DIR/app/build.gradle" ]; then
+            echo "::error::app/build.gradle not found"
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Project directory: $PROJECT_DIR"
 
       - name: Build Debug APK
-        run: gradle -p "$PROJECT_DIR" assembleDebug
+        run: |
+          gradle --no-daemon \
+            --stacktrace \
+            -p "$PROJECT_DIR" \
+            :app:assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: EVX-V8-Sound-APK
           path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
